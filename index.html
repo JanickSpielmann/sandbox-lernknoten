@@ -1315,7 +1315,7 @@ var CHANGELOG = [
   }).join('');
   var stateEl = $('#cl-state'), reloadBtn = $('#cl-reload');
   function checkVersion() {
-    stateEl.textContent = 'Prüfe …';
+    stateEl.textContent = 'Version ' + CHANGELOG[0].version;
     fetch(location.pathname + location.search, { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error(r.status);
       return r.text();
@@ -1323,9 +1323,9 @@ var CHANGELOG = [
       var m = /var CHANGELOG = \[\s*\{\s*version:\s*'([^']+)'/.exec(t);
       if (!m) throw new Error('keine Version');
       var neu = m[1] !== CHANGELOG[0].version;
-      stateEl.textContent = neu ? 'Neue Version ' + m[1] : 'Aktuelle Version';
+      stateEl.textContent = neu ? 'Version ' + CHANGELOG[0].version + ', neu: ' + m[1] : 'Aktuelle Version ' + CHANGELOG[0].version;
       reloadBtn.classList.toggle('new', neu);
-    }).catch(function () { stateEl.textContent = 'Prüfung nicht möglich'; });
+    }).catch(function () { stateEl.textContent = 'Version ' + CHANGELOG[0].version + ', Prüfung nicht möglich'; });
   }
   function freshReload() {
     var jobs = [];
