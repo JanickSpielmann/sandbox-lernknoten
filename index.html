@@ -96,6 +96,7 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
 .cl-head{flex-wrap:wrap}
 .cl-act{display:flex;align-items:center;gap:6px}
 .cl-act form{display:flex}
+.cl-act .state{margin-right:12px}
 .ico{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
 .ico:hover,.ico:focus-visible{color:var(--fg);background:var(--line)}
 .ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -1315,7 +1316,7 @@ var CHANGELOG = [
   }).join('');
   var stateEl = $('#cl-state'), reloadBtn = $('#cl-reload');
   function checkVersion() {
-    stateEl.textContent = 'Version ' + CHANGELOG[0].version;
+    stateEl.textContent = CHANGELOG[0].version; stateEl.title = '';
     fetch(location.pathname + location.search, { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error(r.status);
       return r.text();
@@ -1323,9 +1324,10 @@ var CHANGELOG = [
       var m = /var CHANGELOG = \[\s*\{\s*version:\s*'([^']+)'/.exec(t);
       if (!m) throw new Error('keine Version');
       var neu = m[1] !== CHANGELOG[0].version;
-      stateEl.textContent = neu ? 'Version ' + CHANGELOG[0].version + ', neu: ' + m[1] : 'Aktuelle Version ' + CHANGELOG[0].version;
+      stateEl.textContent = neu ? CHANGELOG[0].version + ', neu: ' + m[1] : CHANGELOG[0].version;
+      stateEl.title = neu ? 'Neuere Version ' + m[1] + ' ist online' : 'Aktuelle Version';
       reloadBtn.classList.toggle('new', neu);
-    }).catch(function () { stateEl.textContent = 'Version ' + CHANGELOG[0].version + ', Prüfung nicht möglich'; });
+    }).catch(function () { stateEl.textContent = CHANGELOG[0].version; stateEl.title = 'Prüfung nicht möglich'; });
   }
   function freshReload() {
     var jobs = [];
