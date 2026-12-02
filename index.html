@@ -93,8 +93,16 @@ dialog.changelog{border:1px solid var(--line);border-radius:6px;background:var(-
 dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
 .cl-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
 .cl-head h2{margin:0}
-.cl-tools{padding:12px 16px;border-bottom:1px solid var(--line)}
-.cl-tools .hint{margin:8px 0 0}
+.cl-head{flex-wrap:wrap}
+.cl-act{display:flex;align-items:center;gap:6px}
+.cl-act form{display:flex}
+.ico{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
+.ico:hover,.ico:focus-visible{color:var(--fg);background:var(--line)}
+.ico svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ico.new{color:var(--brand)}
+.ico[disabled]{cursor:default}
+.ico.spin svg{animation:cl-spin .8s linear infinite}
+@keyframes cl-spin{to{transform:rotate(360deg)}}
 .cl-list{padding:4px 16px 12px}
 .cl-item{padding:10px 0;border-bottom:1px solid var(--line)}.cl-item:last-child{border-bottom:0}
 .cl-date{color:var(--muted);margin-left:8px;font-size:.88rem}
@@ -186,7 +194,7 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
 <dialog id="sq-erd" class="changelog erd-dlg" aria-labelledby="erd-title">
   <div class="cl-head">
     <h2 id="erd-title">ERD der Datenbank</h2>
-    <form method="dialog"><button class="link" type="submit">Schliessen</button></form>
+    <div class="cl-act"><form method="dialog"><button class="ico" type="submit" title="Schliessen" aria-label="Schliessen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></div>
   </div>
   <div class="erd-body">
     <div class="erd-tools">
@@ -202,11 +210,11 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
 <dialog id="changelog" class="changelog" aria-labelledby="cl-title">
   <div class="cl-head">
     <h2 id="cl-title">Änderungsprotokoll</h2>
-    <form method="dialog"><button class="link" type="submit">Schliessen</button></form>
-  </div>
-  <div class="cl-tools">
-    <button class="btn sec" id="cl-reload" type="button">Neu laden und Cache leeren</button>
-    <p class="hint" id="cl-state" role="status"></p>
+    <div class="cl-act">
+      <span class="state" id="cl-state" role="status"></span>
+      <button class="ico" id="cl-reload" type="button" title="Neu laden und Cache leeren" aria-label="Neu laden und Cache leeren"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg></button>
+      <form method="dialog"><button class="ico" type="submit" title="Schliessen" aria-label="Schliessen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
+    </div>
   </div>
   <div id="cl-list" class="cl-list"></div>
 </dialog>
@@ -1278,7 +1286,7 @@ erd.el.addEventListener('click', function (ev) { if (ev.target === erd.el) erd.e
    Bei jeder Änderung oben einen Eintrag ergänzen (neueste zuerst). Der erste Eintrag bestimmt die Version unten auf der Seite.
    Zählung: Die erste Zahl steigt bei einer neuen Gestaltung, die mittlere bei einer neuen Funktion, sonst zählt die letzte Zahl hoch. */
 var CHANGELOG = [
-  { version: '2.2.0', date: '02.12.2026', text: 'Im Änderungsprotokoll prüft die Seite, ob eine neuere Version online ist. Der Knopf «Neu laden und Cache leeren» holt die Seite frisch vom Server. Dein Code im Editor bleibt erhalten, eine geöffnete Datenbank musst du danach neu öffnen.' },
+  { version: '2.2.0', date: '02.12.2026', text: 'Im Änderungsprotokoll zeigt die Seite oben rechts, ob sie aktuell ist. Der Pfeil daneben lädt sie frisch vom Server und leert den Cache. Dein Code im Editor bleibt erhalten, eine geöffnete Datenbank musst du danach neu öffnen.' },
   { version: '2.1.0', date: '01.12.2026', text: 'Das ERD lässt sich auf andere Notationen umstellen: Krähenfuss, UML, 1/c/m/mc, Min Max und Chen. Bei Min Max und Chen werden reine Zwischentabellen zu n:m Beziehungen, die Attribute lassen sich zuschalten. Eindeutige Fremdschlüssel erscheinen neu als Beziehung mit höchstens einem Eintrag.' },
   { version: '2.0.1', date: '26.11.2026', text: 'Das Farbschema ist jetzt hellblau statt grün, im hellen und im dunklen Modus, auch beim Symbol im Browser Tab. Im Editor sind Schlüsselwörter blau und Zahlen neu grün, damit sie sich von den Schlüsselwörtern abheben.' },
   { version: '2.0.0', date: '26.11.2026', text: 'Neues Farbschema in Grün, im hellen und im dunklen Modus. Auch das Symbol im Browser Tab ist jetzt grün. Im Editor sind Schlüsselwörter grün und Texte rostrot, damit sie sich weiterhin gut unterscheiden.' },
@@ -1307,20 +1315,21 @@ var CHANGELOG = [
   }).join('');
   var stateEl = $('#cl-state'), reloadBtn = $('#cl-reload');
   function checkVersion() {
-    stateEl.textContent = 'Prüfe, ob eine neuere Version online ist …';
+    stateEl.textContent = 'Prüfe …';
     fetch(location.pathname + location.search, { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error(r.status);
       return r.text();
     }).then(function (t) {
       var m = /var CHANGELOG = \[\s*\{\s*version:\s*'([^']+)'/.exec(t);
       if (!m) throw new Error('keine Version');
-      if (m[1] === CHANGELOG[0].version) stateEl.textContent = 'Du hast die neueste Version (' + m[1] + ').';
-      else { stateEl.textContent = 'Neuere Version ' + m[1] + ' ist online. Du hast ' + CHANGELOG[0].version + '. Mit dem Knopf holst du sie.'; reloadBtn.textContent = 'Auf Version ' + m[1] + ' aktualisieren'; }
-    }).catch(function () { stateEl.textContent = 'Die Prüfung ist nicht möglich, zum Beispiel ohne Verbindung.'; });
+      var neu = m[1] !== CHANGELOG[0].version;
+      stateEl.textContent = neu ? 'Neue Version ' + m[1] : 'Aktuelle Version';
+      reloadBtn.classList.toggle('new', neu);
+    }).catch(function () { stateEl.textContent = 'Prüfung nicht möglich'; });
   }
   function freshReload() {
     var jobs = [];
-    reloadBtn.disabled = true; stateEl.textContent = 'Lade neu …';
+    reloadBtn.disabled = true; reloadBtn.classList.add('spin'); stateEl.textContent = 'Lade neu …';
     if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
     if ('serviceWorker' in navigator) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.update(); })); }));
     jobs.push(fetch(location.pathname + location.search, { cache: 'reload' }));
