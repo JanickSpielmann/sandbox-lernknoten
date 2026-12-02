@@ -82,7 +82,9 @@ footer a{color:inherit}
 .schema-head h2{margin:0}
 dialog.changelog.erd-dlg{width:calc(100% - 32px);max-width:1600px;max-height:calc(100vh - 32px)}
 .erd-body{padding:12px 16px}
-#sq-erd-box{overflow:auto;max-height:calc(100vh - 170px)}
+.erd-tools{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:8px}
+.erd-tools .hint{margin:0;flex:1 1 320px}
+#sq-erd-box{overflow:auto;max-height:calc(100vh - 230px)}
 #sq-erd-box svg{display:block;max-width:none;margin:0 auto;cursor:zoom-in}
 #sq-erd-box.full svg{cursor:zoom-out}
 .version{color:inherit;font-family:ui-monospace,Menlo,Consolas,monospace;text-decoration:underline dotted;text-underline-offset:3px}
@@ -185,6 +187,11 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
     <form method="dialog"><button class="link" type="submit">Schliessen</button></form>
   </div>
   <div class="erd-body">
+    <div class="erd-tools">
+      <label class="state">Notation <select id="sq-erd-not"></select></label>
+      <label class="state" id="sq-erd-attr-label" hidden><input type="checkbox" id="sq-erd-attr"> Attribute</label>
+      <p class="hint" id="sq-erd-help"></p>
+    </div>
     <div id="sq-erd-box"><p class="hint" style="margin:0">Wird geladen …</p></div>
     <p class="hint" style="margin:8px 0 0">Das Diagramm entsteht aus den Tabellen und Fremdschlüsseln der aktuellen Datenbank und passt sich der Fenstergrösse an. Ein Klick darauf zeigt es in Originalgrösse.</p>
   </div>
@@ -1050,31 +1057,146 @@ function envReady(cb) {
 }
 /* ---------- ERD: wird aus dem Schema der aktuellen Datenbank erzeugt und mit Mermaid gezeichnet ---------- */
 var MERMAID = 'https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.min.js';
-var erd = { el: $('#sq-erd'), box: $('#sq-erd-box'), lib: null, n: 0, last: '', w: 0, h: 0, full: false };
-function erdText() {
-  var r = sq.db.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
-  var tabs = r.length ? r[0].values.map(function (v) { return v[0]; }) : [];
-  if (!tabs.length) return '';
+var ERDNOT = {
+  crow: { name: 'Krähenfuss', help: 'Strich heisst eins, Kreis heisst null, Gabel heisst viele. Die Zeichen stehen bei der Tabelle, deren Anzahl sie angeben.' },
+  uml: { name: 'UML', help: '1 = genau eins, 0..1 = höchstens eins, 0..* = beliebig viele. Die Zahl steht bei der Tabelle, deren Anzahl sie angibt.' },
+  mc: { name: '1, c, m, mc', help: '1 = genau eins, c = null oder eins, m = eins oder mehr, mc = null oder mehr. Die Angabe steht bei der Tabelle, deren Anzahl sie angibt. m kommt hier nie vor, weil ein Fremdschlüssel keine Mindestzahl erzwingen kann.' },
+  minmax: { name: 'Min Max', help: '(min, max) sagt, wie oft ein einzelner Eintrag an der Beziehung teilnimmt. Die Angabe steht bei diesem Eintrag, also umgekehrt zu UML. * heisst beliebig viele.', rauten: true },
+  chen: { name: 'Chen', help: '1 und N (oder M) geben die Kardinalität an. Ob eine Beziehung optional ist, zeigt Chen nicht.', rauten: true }
+};
+var erd = { el: $('#sq-erd'), box: $('#sq-erd-box'), sel: $('#sq-erd-not'), attr: $('#sq-erd-attr'), lib: null, n: 0, last: '', w: 0, h: 0, full: false };
+/* Liest Tabellen, Spalten und Fremdschlüssel. Alle Notationen beruhen auf diesem einen Modell. */
+function erdModel() {
+  function rows(sql) { var r = sq.db.exec(sql); return r.length ? r[0].values : []; }
+  function q(t) { return '"' + String(t).replace(/"/g, '""') + '"'; }
+  var tabs = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map(function (v) {
+    var name = v[0];
+    var cols = rows('PRAGMA table_info(' + q(name) + ')').map(function (c) { return { name: c[1], type: c[2], notnull: !!c[3], pk: !!c[5] }; });
+    var uniq = [cols.filter(function (c) { return c.pk; }).map(function (c) { return c.name; })];
+    rows('PRAGMA index_list(' + q(name) + ')').forEach(function (i) {
+      if (i[2] && !i[4]) uniq.push(rows('PRAGMA index_info(' + q(i[1]) + ')').map(function (x) { return x[2]; }));
+    });
+    return { name: name, cols: cols, uniq: uniq.filter(function (u) { return u.length; }), fks: [] };
+  });
+  var by = {};
+  tabs.forEach(function (t) { by[t.name.toLowerCase()] = t; });
+  tabs.slice().forEach(function (t) {
+    var seen = {};
+    rows('PRAGMA foreign_key_list(' + q(t.name) + ')').forEach(function (f) {
+      if (!seen[f[0]]) {
+        var key = String(f[2]).toLowerCase();
+        /* Verweist ein Fremdschlüssel auf eine Tabelle, die es nicht gibt, erscheint sie leer im Diagramm. */
+        if (!by[key]) { by[key] = { name: f[2], cols: [], uniq: [], fks: [] }; tabs.push(by[key]); }
+        t.fks.push(seen[f[0]] = { ref: by[key], cols: [] });
+      }
+      seen[f[0]].cols.push(f[3]);
+    });
+    t.fks.forEach(function (f) {
+      f.muss = f.cols.every(function (n) { return t.cols.some(function (c) { return c.name === n && (c.notnull || c.pk); }); });
+      /* Höchstens ein Kind pro Eltern Eintrag, wenn die Fremdschlüsselspalten eindeutig sind. */
+      f.einmal = t.uniq.some(function (u) { return u.every(function (n) { return f.cols.indexOf(n) >= 0; }); });
+      f.cols.forEach(function (n) { t.cols.forEach(function (c) { if (c.name === n) c.fk = true; }); });
+    });
+  });
+  return tabs;
+}
+/* Krähenfuss: erDiagram von Mermaid */
+function erdCrow(tabs) {
   function id(x) { var t = String(x).replace(/[^A-Za-z0-9_]/g, '_'); return /^[A-Za-z_]/.test(t) ? t : '_' + t; }
-  function q(t) { return '"' + t.replace(/"/g, '""') + '"'; }
-  var ent = [], rel = [];
+  var ent = [], rel = [], nr = new Map();
+  tabs.forEach(function (t, i) { nr.set(t, 't' + i); });
   tabs.forEach(function (t) {
-    var cols = sq.db.exec('PRAGMA table_info(' + q(t) + ')'); cols = cols.length ? cols[0].values : [];
-    var fks = sq.db.exec('PRAGMA foreign_key_list(' + q(t) + ')'); fks = fks.length ? fks[0].values : [];
-    var fkCol = {}, seen = {};
-    fks.forEach(function (f) { fkCol[f[3]] = true; });
-    ent.push('  ' + id(t) + ' {\n' + cols.map(function (c) {
-      var k = []; if (c[5]) k.push('PK'); if (fkCol[c[1]]) k.push('FK');
-      return '    ' + id(c[2] || 'ANY') + ' ' + id(c[1]) + (k.length ? ' ' + k.join(',') : '');
-    }).join('\n') + '\n  }');
-    fks.forEach(function (f) {
-      if (seen[f[0]]) return; seen[f[0]] = true;
-      var c = cols.filter(function (x) { return x[1] === f[3]; })[0];
-      var muss = c && (c[3] || c[5]);
-      rel.push('  ' + id(f[2]) + ' ' + (muss ? '||' : '|o') + '--o{ ' + id(t) + ' : "' + String(f[3]).replace(/"/g, '') + '"');
+    /* Interne Namen t0, t1 und so weiter: So darf eine Tabelle auch «end» oder «Äpfel» heissen. */
+    ent.push('  ' + nr.get(t) + '["' + String(t.name).replace(/["%\\]/g, ' ') + '"]' + (t.cols.length ? ' {\n' + t.cols.map(function (c) {
+      var k = []; if (c.pk) k.push('PK'); if (c.fk) k.push('FK');
+      return '    ' + id(c.type || 'ANY') + ' ' + id(c.name) + (k.length ? ' ' + k.join(',') : '');
+    }).join('\n') + '\n  }' : ''));
+    t.fks.forEach(function (f) {
+      rel.push('  ' + nr.get(f.ref) + ' ' + (f.muss ? '||' : '|o') + '--' + (f.einmal ? 'o|' : 'o{') + ' ' + nr.get(t) + ' : "' + f.cols.join(', ').replace(/"/g, '') + '"');
     });
   });
   return rel.concat(ent).join('\n');
+}
+/* UML und 1, c, m, mc: Kästen mit Linien (classDiagram), nur die Beschriftung der Enden unterscheidet sich. */
+function erdKlassen(tabs, mc) {
+  function s(x) { return String(x).replace(/[^\p{L}\p{N}_ ,.]/gu, ' ').replace(/ +/g, ' ').trim(); }
+  var nr = new Map(), out = [];
+  tabs.forEach(function (t, i) { nr.set(t, 't' + i); });
+  tabs.forEach(function (t) {
+    out.push('  class ' + nr.get(t) + '["' + s(t.name) + '"]' + (t.cols.length ? ' {\n' + t.cols.map(function (c) {
+      var k = []; if (c.pk) k.push('PK'); if (c.fk) k.push('FK');
+      var typ = s(String(c.type || 'ANY').replace(/\(.*\)/, ''));
+      return '    ' + s(c.name) + ' : ' + typ + (k.length ? ' «' + k.join(', ') + '»' : '');
+    }).join('\n') + '\n  }' : ''));
+    t.fks.forEach(function (f) {
+      var eltern = f.muss ? '1' : (mc ? 'c' : '0..1');
+      var kind = f.einmal ? (mc ? 'c' : '0..1') : (mc ? 'mc' : '0..*');
+      out.push('  ' + nr.get(f.ref) + ' "' + eltern + '" -- "' + kind + '" ' + nr.get(t) + ' : ' + s(f.cols.join(', ')));
+    });
+  });
+  return out.join('\n');
+}
+/* Chen und Min Max sind konzeptionelle Notationen: Fremdschlüssel werden zu Rauten, reine Zwischentabellen
+   (Primärschlüssel besteht genau aus den Fremdschlüsseln, niemand verweist darauf) zu n:m Beziehungen. */
+function erdRauten(tabs, minmax, mitAttr) {
+  function s(x) { return String(x).replace(/["<>&#`\\]/g, ' '); }
+  var refs = new Set();
+  tabs.forEach(function (t) { t.fks.forEach(function (f) { refs.add(f.ref); }); });
+  function zwischen(t) {
+    if (t.fks.length < 2 || refs.has(t)) return false;
+    var pk = t.cols.filter(function (c) { return c.pk; });
+    return pk.length > 0 && pk.every(function (c) { return c.fk; }) &&
+      t.fks.every(function (f) { return f.cols.every(function (n) { return pk.some(function (c) { return c.name === n; }); }); });
+  }
+  var nr = new Map(), out = [], rel = 0;
+  tabs.forEach(function (t, i) { nr.set(t, 't' + i); });
+  function attr(owner, t, i) {
+    if (!mitAttr) return;
+    t.cols.filter(function (c) { return !c.fk; }).forEach(function (c, j) {
+      var a = 'a' + i + '_' + j, name = s(c.name);
+      out.push('  ' + owner + ' --- ' + a + '(["' + (c.pk ? '<u>' + name + '</u>' : name) + '"]):::attr');
+    });
+  }
+  function kante(a, text, b) { out.push('  ' + a + ' ---|"' + text + '"| ' + b); }
+  tabs.forEach(function (t, i) {
+    var n = nr.get(t);
+    if (zwischen(t)) {
+      out.push('  ' + n + '{"' + s(t.name) + '"}:::rel');
+      var ziele = t.fks.map(function (f) { return f.ref; });
+      t.fks.forEach(function (f, j) {
+        var doppelt = ziele.indexOf(f.ref) !== ziele.lastIndexOf(f.ref);
+        var text = minmax ? (f.einmal ? '(0,1)' : '(0,*)') : (f.einmal ? '1' : ['M', 'N', 'P'][j] || 'N');
+        kante(nr.get(f.ref), text + (doppelt ? ' ' + s(f.cols.join(', ')) : ''), n);
+      });
+      attr(n, t, i);
+      return;
+    }
+    out.push('  ' + n + '["' + s(t.name) + '"]:::ent');
+    attr(n, t, i);
+    t.fks.forEach(function (f) {
+      var r = 'r' + (rel++), name = f.cols.join(', ').replace(/^id_|_id$/gi, '');
+      out.push('  ' + r + '{"' + s(name) + '"}:::rel');
+      /* Min Max steht bei der Tabelle, die teilnimmt. Chen steht bei der Tabelle, deren Anzahl gemeint ist. Beides landet an derselben Kante. */
+      /* Verweist eine Tabelle auf sich selbst, braucht es einen Rollennamen, damit man die beiden Linien unterscheiden kann. */
+      kante(nr.get(f.ref), (minmax ? (f.einmal ? '(0,1)' : '(0,*)') : '1') + (f.ref === t ? ' ' + s(name) : ''), r);
+      kante(r, minmax ? (f.muss ? '(1,1)' : '(0,1)') : (f.einmal ? '1' : 'N'), n);
+    });
+  });
+  var cs = getComputedStyle(document.documentElement);
+  function v(x) { return cs.getPropertyValue(x).trim(); }
+  out.push('  classDef ent fill:' + v('--info') + ',stroke:' + v('--brand') + ',stroke-width:2px,color:' + v('--fg') + ',font-weight:bold');
+  out.push('  classDef rel fill:' + v('--card') + ',stroke:' + v('--gelb') + ',stroke-width:2px,color:' + v('--fg'));
+  out.push('  classDef attr fill:' + v('--card') + ',stroke:' + v('--muted') + ',color:' + v('--fg'));
+  return out.join('\n');
+}
+/* Liefert das Diagramm in zwei Ausrichtungen, oder nichts bei leerer Datenbank. */
+function erdTexte(art) {
+  var tabs = erdModel();
+  if (!tabs.length) return null;
+  if (art === 'crow') { var c = erdCrow(tabs); return ['erDiagram\n' + c, 'erDiagram\n  direction LR\n' + c]; }
+  if (art === 'uml' || art === 'mc') { var k = erdKlassen(tabs, art === 'mc'); return ['classDiagram\n' + k, 'classDiagram\n  direction LR\n' + k]; }
+  var r = erdRauten(tabs, art === 'minmax', erd.attr.checked);
+  return ['flowchart TB\n' + r, 'flowchart LR\n' + r];
 }
 function erdLib() {
   if (!erd.lib) erd.lib = loadScript(MERMAID).then(function () {
@@ -1083,11 +1205,13 @@ function erdLib() {
     window.mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict', theme: 'base',
       er: { useMaxWidth: false },
+      class: { useMaxWidth: false, hideEmptyMembersBox: true },
+      flowchart: { useMaxWidth: false, nodeSpacing: 24, rankSpacing: 36 },
       fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif',
       themeVariables: {
         darkMode: matchMedia('(prefers-color-scheme: dark)').matches,
         background: v('--card'), primaryColor: v('--info'), primaryBorderColor: v('--brand'), primaryTextColor: v('--fg'),
-        lineColor: v('--muted'), textColor: v('--fg'), nodeBorder: v('--brand'), edgeLabelBackground: v('--card'), tertiaryColor: v('--card'), tertiaryBorderColor: v('--line'), rowOdd: v('--card'), rowEven: v('--code-bg'), attributeBackgroundColorOdd: v('--card'), attributeBackgroundColorEven: v('--code-bg'),
+        lineColor: v('--muted'), textColor: v('--fg'), nodeBorder: v('--brand'), classText: v('--fg'), edgeLabelBackground: v('--card'), tertiaryColor: v('--card'), tertiaryBorderColor: v('--line'), rowOdd: v('--card'), rowEven: v('--code-bg'), attributeBackgroundColorOdd: v('--card'), attributeBackgroundColorEven: v('--code-bg'),
         fontSize: '13px'
       }
     });
@@ -1099,32 +1223,45 @@ function erdSize(svg) {
   var m = /viewBox="([^"]+)"/.exec(svg), v = m ? m[1].split(/[\s,]+/).map(Number) : [0, 0, 800, 600];
   return { w: v[2], h: v[3] };
 }
-function erdMax() { return { w: (erd.box.clientWidth || 1000) - 4, h: Math.max(300, window.innerHeight - 180) }; }
+function erdMax() { return { w: (erd.box.clientWidth || 1000) - 4, h: Math.max(300, window.innerHeight - erd.box.getBoundingClientRect().top - 90) }; }
 function erdFit() {
   var svg = erd.box.querySelector('svg'); if (!svg || !erd.w) return;
   var mx = erdMax(), k = erd.full ? 1 : Math.min(1, mx.w / erd.w, mx.h / erd.h);
   svg.removeAttribute('height'); svg.removeAttribute('width');
+  svg.style.maxWidth = 'none';
   svg.style.width = Math.round(erd.w * k) + 'px'; svg.style.height = Math.round(erd.h * k) + 'px';
   erd.box.classList.toggle('full', erd.full);
 }
+function erdHinweis(html) { erd.box.innerHTML = '<p class="hint" style="margin:0">' + html + '</p>'; erd.w = 0; }
 function erdDraw() {
   if (!erd.el.open || !sq.db) return;
-  var txt = erdText();
-  if (txt === erd.last) return;
-  erd.last = txt;
-  if (!txt) { erd.box.innerHTML = '<p class="hint" style="margin:0">Die Datenbank ist leer. Erstelle eine Tabelle mit CREATE TABLE.</p>'; erd.w = 0; return; }
+  var art = erd.sel.value, texte = erdTexte(art), key = texte ? texte[0] : '';
+  if (key === erd.last && key) return;
+  erd.last = key;
+  if (!texte) { erdHinweis('Die Datenbank ist leer. Erstelle eine Tabelle mit CREATE TABLE.'); return; }
   erdLib().then(function (m) {
-    return Promise.all([m.render('erd-svg-' + (++erd.n), 'erDiagram\n' + txt), m.render('erd-svg-' + (++erd.n), 'erDiagram\n  direction LR\n' + txt)]);
+    return Promise.all(texte.map(function (t) { return m.render('erd-svg-' + (++erd.n), t); }));
   }).then(function (res) {
-    if (txt !== erd.last) return;
+    if (key !== erd.last) return;
     var mx = erdMax();
     /* Variante 0 von oben nach unten, Variante 1 von links nach rechts. Die breite nutzt den Bildschirm besser und gewinnt, solange sie nicht deutlich kleiner wird. */
     var best = res.map(function (r, i) { var z = erdSize(r.svg), k = Math.min(mx.w / z.w, mx.h / z.h); return { svg: r.svg, w: z.w, h: z.h, k: i ? k * 1.25 : k }; })
       .sort(function (x, y) { return y.k - x.k; })[0];
     erd.w = best.w; erd.h = best.h;
     erd.box.innerHTML = best.svg; erdFit();
-  }).catch(function (e) { erd.last = ''; erd.box.innerHTML = '<div class="verdict err">Das ERD konnte nicht gezeichnet werden: ' + esc(e.message || e) + '</div>'; });
+  }).catch(function (e) { if (key !== erd.last) return; erd.last = ''; erd.box.innerHTML = '<div class="verdict err">Das ERD konnte nicht gezeichnet werden: ' + esc(e.message || e) + '</div>'; });
 }
+function erdWahl() {
+  var n = ERDNOT[erd.sel.value];
+  $('#sq-erd-attr-label').hidden = !n.rauten;
+  $('#sq-erd-help').textContent = n.help + (n.rauten ? ' Rauten sind nach der Fremdschlüsselspalte benannt. In einem eigenen Entwurf steht dort ein Verb.' : '');
+}
+erd.sel.innerHTML = Object.keys(ERDNOT).map(function (k) { return '<option value="' + k + '">' + esc(ERDNOT[k].name) + '</option>'; }).join('');
+erd.sel.value = ERDNOT.hasOwnProperty(store.get('erd')) ? store.get('erd') : 'crow';
+erd.attr.checked = store.get('erd-attr') === '1';
+erdWahl();
+erd.sel.addEventListener('change', function () { store.set('erd', erd.sel.value); erd.full = false; erdWahl(); erdHinweis('Wird gezeichnet …'); erd.last = ''; erdDraw(); });
+erd.attr.addEventListener('change', function () { store.set('erd-attr', erd.attr.checked ? '1' : '0'); erd.full = false; erdHinweis('Wird gezeichnet …'); erd.last = ''; erdDraw(); });
 erd.box.addEventListener('click', function (ev) { if (ev.target.closest('svg')) { erd.full = !erd.full; erdFit(); } });
 var erdT = 0;
 window.addEventListener('resize', function () { clearTimeout(erdT); erdT = setTimeout(function () { if (erd.el.open) erdFit(); }, 150); });
@@ -1135,6 +1272,7 @@ erd.el.addEventListener('click', function (ev) { if (ev.target === erd.el) erd.e
    Bei jeder Änderung oben einen Eintrag ergänzen (neueste zuerst). Der erste Eintrag bestimmt die Version unten auf der Seite.
    Zählung: Die erste Zahl steigt bei einer neuen Gestaltung, die mittlere bei einer neuen Funktion, sonst zählt die letzte Zahl hoch. */
 var CHANGELOG = [
+  { version: '2.1.0', date: '01.12.2026', text: 'Das ERD lässt sich auf andere Notationen umstellen: Krähenfuss, UML, 1/c/m/mc, Min Max und Chen. Bei Min Max und Chen werden reine Zwischentabellen zu n:m Beziehungen, die Attribute lassen sich zuschalten. Eindeutige Fremdschlüssel erscheinen neu als Beziehung mit höchstens einem Eintrag.' },
   { version: '2.0.1', date: '26.11.2026', text: 'Das Farbschema ist jetzt hellblau statt grün, im hellen und im dunklen Modus, auch beim Symbol im Browser Tab. Im Editor sind Schlüsselwörter blau und Zahlen neu grün, damit sie sich von den Schlüsselwörtern abheben.' },
   { version: '2.0.0', date: '26.11.2026', text: 'Neues Farbschema in Grün, im hellen und im dunklen Modus. Auch das Symbol im Browser Tab ist jetzt grün. Im Editor sind Schlüsselwörter grün und Texte rostrot, damit sie sich weiterhin gut unterscheiden.' },
   { version: '1.6.0', date: '25.11.2026', text: 'Beispieldatenbank: Neue Tabelle «ausweiskategorie» mit dem Code als Primärschlüssel (\'B\', \'A1\') und «fuehrerausweis» mit einem zusammengesetzten Primärschlüssel aus Person und Kategorie. Jedes Modell sagt in «ausweis», welche Kategorie es braucht. Zwei neue Beispiele zeigen die Ausweise pro Person und Halter ohne passenden Ausweis.' },
