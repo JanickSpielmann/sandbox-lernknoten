@@ -187,7 +187,7 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
 </main>
 
 <footer>
-  <span>Läuft in deinem Browser · gehostet im Winkel · <a href="https://github.com/JanickSpielmann/sandbox-lernknoten">Quellcode auf GitHub</a> · Betrieben mit Ökostrom in Winkel</span>
+  <span>Läuft in deinem Browser · <a href="https://github.com/JanickSpielmann/sandbox-lernknoten">Quellcode auf GitHub</a> · Betrieben im Winkel mit Ökostrom und eigener Solaranlage</span>
   <!-- Version und Datum kommen aus dem ersten Eintrag in CHANGELOG -->
   <a href="#aenderungen" id="version-link" class="version">Änderungsprotokoll</a>
 </footer>
@@ -1287,6 +1287,7 @@ erd.el.addEventListener('click', function (ev) { if (ev.target === erd.el) erd.e
    Bei jeder Änderung oben einen Eintrag ergänzen (neueste zuerst). Der erste Eintrag bestimmt die Version unten auf der Seite.
    Zählung: Die erste Zahl steigt bei einer neuen Gestaltung, die mittlere bei einer neuen Funktion, sonst zählt die letzte Zahl hoch. */
 var CHANGELOG = [
+  { version: '2.2.1', date: '02.12.2026', text: 'Die Fusszeile nennt neu, dass die Seite im Winkel mit Ökostrom und eigener Solaranlage betrieben wird.' },
   { version: '2.2.0', date: '02.12.2026', text: 'Im Änderungsprotokoll zeigt die Seite oben rechts, ob sie aktuell ist. Der Pfeil daneben lädt sie frisch vom Server und leert den Cache. Dein Code im Editor bleibt erhalten, eine geöffnete Datenbank musst du danach neu öffnen.' },
   { version: '2.1.0', date: '01.12.2026', text: 'Das ERD lässt sich auf andere Notationen umstellen: Krähenfuss, UML, 1/c/m/mc, Min Max und Chen. Bei Min Max und Chen werden reine Zwischentabellen zu n:m Beziehungen, die Attribute lassen sich zuschalten. Eindeutige Fremdschlüssel erscheinen neu als Beziehung mit höchstens einem Eintrag.' },
   { version: '2.0.1', date: '26.11.2026', text: 'Das Farbschema ist jetzt hellblau statt grün, im hellen und im dunklen Modus, auch beim Symbol im Browser Tab. Im Editor sind Schlüsselwörter blau und Zahlen neu grün, damit sie sich von den Schlüsselwörtern abheben.' },
