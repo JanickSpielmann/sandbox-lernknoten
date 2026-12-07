@@ -3,7 +3,7 @@
 Python und SQL direkt im Browser ausprobieren. Öffentlich, ohne Anmeldung, ohne eigenen Server Code.
 
 * **Python:** echtes CPython im Browser mit [Pyodide](https://pyodide.org), Ausführung in einem Web Worker, Live Eingabe für `input()`, Stopp Knopf, numpy und pandas werden bei `import` nachgeladen, Code als `.py` Datei speichern und wieder öffnen.
-* **SQL:** echte SQLite Datenbank im Browser mit [sql.js](https://github.com/sql-js/sql.js), Beispieldatenbank, Tabellenübersicht, Datenbank als `.sqlite` oder als lesbare `.sql` Datei speichern und wieder öffnen, Abfrageergebnisse als CSV (Semikolon, für Excel) exportieren. ERD der aktuellen Datenbank mit [Mermaid](https://mermaid.js.org), umschaltbar zwischen Krähenfuss, UML, 1/c/m/mc, Min Max und Chen.
+* **SQL:** echte SQLite Datenbank im Browser mit [sql.js](https://github.com/sql-js/sql.js), zwei Beispieldatenbanken («Fahrzeuge und Halter», «Kursverwaltung»), Tabellenübersicht, Datenbank als `.sqlite` oder als lesbare `.sql` Datei speichern und wieder öffnen, Abfrageergebnisse als CSV (Semikolon, für Excel) exportieren. ERD der aktuellen Datenbank mit [Mermaid](https://mermaid.js.org), umschaltbar zwischen Krähenfuss, UML, 1/c/m/mc, Min Max und Chen.
 
 Alles läuft lokal im Browser. Code und Daten verlassen das Gerät nicht.
 
@@ -17,6 +17,17 @@ Live: https://sandbox.lernknoten.ch (läuft auf HP-Winkel, siehe Deployment unte
 * `setup-winkel.sh`: richtet Container, Caddy Block und Test auf HP-Winkel ein (kann beliebig oft laufen).
 * `coi-sw.js`: Service Worker als Ersatz für die Header, falls die Seite ohne `nginx.conf` ausgeliefert wird (zum Beispiel auf GitHub Pages). Wo die Header kommen, wird er nicht benutzt.
 * `CNAME`: nur für GitHub Pages (siehe unten).
+
+## Adressen
+
+| Adresse | Zeigt |
+| --- | --- |
+| `/#python` | Python Tab |
+| `/#python=<Code>` | Python Tab mit diesem Code im Editor (Code mit `encodeURIComponent`, höchstens 100 000 Zeichen). Er wird nie von selbst ausgeführt, eigener Code bleibt gesichert |
+| `/#sql` | SQL Tab mit «Fahrzeuge und Halter» |
+| `/#sql-kurs` | SQL Tab mit «Kursverwaltung» |
+
+bfh.lernknoten.ch verlinkt auf `#python`, `#python=` und `#sql-kurs`, diese Adressen also nicht umbenennen. Die Kursverwaltung ist eine Kopie von `DB_SQL` aus `wsdv/sql-daten.js` im Repo BFH-HS26, Änderungen in beiden Dateien nachführen.
 
 ## Deployment auf HP-Winkel
 

@@ -78,6 +78,7 @@ tbody tr:last-child td{border-bottom:0}
 .schema .show{margin-top:2px}
 footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;padding-top:6px;padding-bottom:28px;color:var(--muted);font-size:.83rem}
 footer a{color:inherit}
+.schema .link{text-align:left}
 .schema-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
 .schema-head h2{margin:0}
 dialog.changelog.erd-dlg{width:calc(100% - 32px);max-width:1600px;max-height:calc(100vh - 32px)}
@@ -137,6 +138,7 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
         <span class="state" id="py-state" role="status">Python wird geladen …</span>
       </div>
       <div id="py-editor"></div>
+      <p class="hint" id="py-alt" hidden>Ein Link hat neuen Code geladen, dein vorheriger Code ist gesichert. <button class="link" id="py-alt-btn" type="button">Vorherigen Code zurückholen</button> <button class="link" id="py-alt-weg" type="button">Verwerfen</button></p>
       <p class="hint">Strg oder Cmd + Enter führt aus. Mit Esc und danach Tab verlässt du den Editor per Tastatur. «Speichern» lädt den Code als .py Datei herunter, «Öffnen» holt eine .py Datei zurück in den Editor.</p>
     </div>
     <div class="card" id="py-stdin-card" hidden>
@@ -173,7 +175,8 @@ dialog.changelog::backdrop{background:rgba(0,0,0,.45)}
         <div class="schema-head"><h2>Datenbank</h2><button class="link" id="sq-erd-open" type="button">ERD anzeigen</button></div>
         <div id="sq-schema"></div>
         <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin-top:12px">
-          <button class="link" id="sq-demo" type="button">Beispieldatenbank neu laden</button>
+          <button class="link" data-demo="auto" type="button">Beispiel «Fahrzeuge und Halter» laden</button>
+          <button class="link" data-demo="kurs" type="button">Beispiel «Kursverwaltung» laden</button>
           <button class="link" id="sq-empty" type="button">Leere Datenbank</button>
           <button class="link" id="sq-save" type="button">Datenbank speichern (.sqlite)</button>
           <button class="link" id="sq-dump" type="button">Als SQL exportieren (.sql)</button>
@@ -505,10 +508,11 @@ function showTab(name, focus) {
   if (focus) tabs[name].focus();
   if (name === 'python') pyStart(); else sqlStart();
 }
+function tabHash(k) { return k === 'sql' && sq.mode === 'kurs' ? '#sql-kurs' : '#' + k; }
 Object.keys(tabs).forEach(function (k) {
-  tabs[k].addEventListener('click', function () { history.replaceState(null, '', '#' + k); showTab(k); });
+  tabs[k].addEventListener('click', function () { history.replaceState(null, '', tabHash(k)); showTab(k); });
   tabs[k].addEventListener('keydown', function (ev) {
-    if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { var n = k === 'python' ? 'sql' : 'python'; history.replaceState(null, '', '#' + n); showTab(n, true); }
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { var n = k === 'python' ? 'sql' : 'python'; history.replaceState(null, '', tabHash(n)); showTab(n, true); }
   });
 });
 
@@ -714,6 +718,28 @@ $('#py-file').addEventListener('change', function (ev) {
   });
 });
 
+/* Code aus der Adresse (#python=...): kommt nur in den Editor und wird nie von selbst ausgeführt.
+   Eigener Code, der vorher im Editor stand, bleibt gesichert und lässt sich zurückholen. */
+function pyAlt() { try { return JSON.parse(store.get('py-alt')) || []; } catch (e) { return []; } }
+function pyAltSet(list) { store.set('py-alt', JSON.stringify(list.slice(-10))); $('#py-alt').hidden = !list.length; }
+function pyFromLink(raw) {
+  var code;
+  try { code = decodeURIComponent(raw).replace(/\r\n?/g, '\n'); } catch (e) { return; }
+  if (!code.trim() || code.length > 100000) return;
+  var cur = pyEd.get();
+  if (cur === code) return;
+  if (cur.trim() && cur !== store.get('py-link') && !PYEX.some(function (e) { return e[1] === cur; })) pyAltSet(pyAlt().concat(cur));
+  store.set('py-link', code);
+  pyEd.set(code);
+}
+$('#py-alt-btn').addEventListener('click', function () {
+  var list = pyAlt();
+  if (list.length) pyEd.set(list.pop());
+  pyAltSet(list); pyEd.ta.focus();
+});
+$('#py-alt-weg').addEventListener('click', function () { pyAltSet([]); pyEd.ta.focus(); });
+$('#py-alt').hidden = !pyAlt().length;
+
 /* ---------- SQL ---------- */
 var DEMO = String.raw`CREATE TABLE ort (
   id INTEGER PRIMARY KEY,
@@ -905,12 +931,198 @@ var SQLEX = [
   ['Halter ohne passenden Ausweis', "SELECT p.vorname || ' ' || p.nachname AS halter,\n       f.kennzeichen, mo.name AS modell,\n       mo.ausweis AS braucht\nFROM fahrzeug f\nJOIN kontrollschild k ON k.kennzeichen = f.kennzeichen\nJOIN person p ON p.id = k.halter_id\nJOIN modell mo ON mo.id = f.modell_id\nWHERE NOT EXISTS (\n  SELECT 1 FROM fuehrerausweis a\n  WHERE a.person_id = p.id AND a.kategorie = mo.ausweis\n);"],
   ['Tabelle erstellen', "CREATE TABLE buch (\n  id INTEGER PRIMARY KEY,\n  titel TEXT NOT NULL,\n  jahr INTEGER\n);\nINSERT INTO buch (titel, jahr) VALUES ('Die Physiker', 1962), ('Der Besuch der alten Dame', 1956);\nSELECT * FROM buch;"]
 ];
-var SQLSTART = SQLEX[0][1];
-var sq = { SQL: null, db: null, loading: false, open: {} };
+/* Kursdatenbank aus den SQL Übungen auf bfh.lernknoten.ch (dort wsdv/sql-daten.js, DB_SQL). Änderungen in beiden Dateien nachführen. */
+var KURS = String.raw`CREATE TABLE Person (
+  persNr  CHAR(11) PRIMARY KEY,
+  name    VARCHAR(30),
+  strasse VARCHAR(30),
+  plz     CHAR(4),
+  ort     VARCHAR(20),
+  telefon VARCHAR(16)
+);
+CREATE TABLE Student (
+  persNr CHAR(11) PRIMARY KEY REFERENCES Person(persNr),
+  nachteilsausgleich BOOLEAN
+);
+CREATE TABLE Dozent (
+  persNr  CHAR(11) PRIMARY KEY REFERENCES Person(persNr),
+  bueroNr INTEGER
+);
+CREATE TABLE Modul (
+  kuerzel      CHAR(5) PRIMARY KEY,
+  name         VARCHAR(20) UNIQUE,
+  kurstage     INTEGER,
+  preis        INTEGER,
+  beschreibung VARCHAR(50)
+);
+CREATE TABLE Seminarraum (
+  id            INTEGER PRIMARY KEY,
+  name          VARCHAR(10) UNIQUE,
+  anzahlPlaetze INTEGER
+);
+CREATE TABLE Kursdurchfuehrung (
+  modulKuerzel CHAR(5)  REFERENCES Modul(kuerzel),
+  startDatum   DATE,
+  dozentNr     CHAR(11) REFERENCES Dozent(persNr),
+  raumID       INTEGER  REFERENCES Seminarraum(id),
+  PRIMARY KEY (modulKuerzel, startDatum)
+);
+CREATE TABLE Teilnehmer (
+  studNr       CHAR(11) REFERENCES Student(persNr),
+  modulKuerzel CHAR(5),
+  startDatum   DATE,
+  PRIMARY KEY (studNr, modulKuerzel, startDatum),
+  FOREIGN KEY (modulKuerzel, startDatum) REFERENCES Kursdurchfuehrung(modulKuerzel, startDatum)
+);
+
+INSERT INTO Person VALUES
+('111017-0001','Lukas Meier','Bahnhofstrasse 12','8001','Zürich','+41-44-123-45-67'),
+('111017-0002','Marco Rossi','Via Cantonale 8','6900','Lugano','+41-91-234-56-78'),
+('111017-0003','Jean Dupont','Rue du Rhône 22','1204','Genève','+41-22-345-67-89'),
+('111017-0004','Sophie Keller','Marktgasse 5','3011','Bern','+41-31-456-78-90'),
+('111017-0005','Anna Bianchi','Rue du Carouge 21','1205','Genève','+41-91-567-89-01'),
+('121017-0001','Peter Schmid','Aeschenvorstadt 18','4051','Basel','+41-61-234-11-22'),
+('121017-0002','Claire Martin','Chriesiweg 10','3013','Bern','+41-76-345-22-33'),
+('121017-0003','Giulia Ferrari','Via Nassa 3','6900','Lugano','+41-91-456-33-44'),
+('121017-0004','Thomas Müller','Seestrasse 45','8700','Küsnacht','+41-44-567-44-55'),
+('121017-0005','Daniel Steiner','Bahnhofplatz 7','6003','Luzern','+41-41-678-55-66'),
+('121017-0006','Monika Brunner','Spitalgasse 9','3011','Bern','+41-31-789-66-77'),
+('121017-0007','Pascal Dubois','Zähringerstrasse 15','3012','Bern','+41-78-890-77-88'),
+('121017-0008','René Weber','Dorfstrasse 27','6340','Baar','+41-41-901-88-99'),
+('121017-0009','Isabelle Rochat','Avenue de la Gare 6','1950','Sion','+41-27-112-99-00'),
+('121017-0010','Chiara Conti','Via San Gottardo 33','6600','Locarno','+41-91-223-10-11'),
+('121018-0040','Beat Frei','Hauptstrasse 19','4410','Liestal','+41-61-334-11-22'),
+('121117-0041','Nathalie Girard','Rue du Simplon 4','1020','Renens','+41-21-445-22-33'),
+('131017-0050','Martin Huber','Zentralstrasse 8','2502','Biel','+41-32-556-33-44'),
+('131017-0051','François Morel','Via Giuseppe Motta 14','6830','Chiasso','+41-22-667-44-55'),
+('131017-0052','Stefan Baumann','Schmiedengasse 11','9000','St. Gallen','+41-71-778-55-66'),
+('131017-0053','Alessandro Romano','Via Trevano 9','6900','Lugano','+41-91-889-66-77'),
+('141017-0002','Marco Rossi','Burgstrasse 265','8706','Meilen','+41-79-235-56-70'),
+('141017-0005','Anna Bianchi','Zollstrasse 34','3005','Bern','+41-78-102-34-01');
+
+INSERT INTO Student VALUES
+('121017-0001',0),('121017-0002',1),('121017-0003',0),('121017-0004',0),('121017-0005',0),
+('121017-0006',1),('121017-0007',0),('121017-0008',0),('121017-0009',0),('121017-0010',1),
+('121018-0040',0),('121117-0041',1),('131017-0050',0),('131017-0051',0),('131017-0052',1),
+('131017-0053',0),('111017-0001',0);
+
+INSERT INTO Dozent VALUES
+('111017-0001',634),('111017-0002',604),('111017-0003',603),('111017-0004',605),
+('111017-0005',622),('131017-0050',558),('141017-0002',559),('141017-0005',560);
+
+INSERT INTO Modul VALUES
+('DBM1','Datenbankmanagement 1',2,2800,'DB-Grundlagen, Normalisierung, Modellierung, SQL'),
+('PDBD','Physisches Datenbank-Design',5,7200,'Speicherstrukturen, Index, Denormalisierung'),
+('Java1','Java-Grundkurs',5,6700,'Grundlagen der Programmierung mit Java'),
+('Java2','Java für Fortgeschrittene',4,6000,'Fortgeschrittene Programmierung mit Java'),
+('LDBD','Logisches Datenbank-Design',4,6000,'Fortgeschrittenes Design, Analysemuster, Metamodellierung'),
+('Log1','Logik',3,4500,'Prädikatenlogik erster und höherer Stufen, sowie Aussagenlogik');
+
+INSERT INTO Seminarraum VALUES
+(1,'Jupiter',12),(2,'Orion',24),(3,'Sirius',16),(4,'Tellus',32),(5,'Saturnus',24);
+
+INSERT INTO Kursdurchfuehrung VALUES
+('Java1','2008-03-06','111017-0002',4),
+('DBM1','2008-04-02','111017-0005',3),
+('Java2','2008-04-16','111017-0002',2),
+('Log1','2008-04-16','111017-0003',1),
+('Java1','2008-05-06','111017-0002',1),
+('LDBD','2008-05-06','111017-0005',3),
+('PDBD','2008-05-09','111017-0004',1),
+('Java1','2008-09-02','111017-0003',4),
+('LDBD','2008-09-02','111017-0004',2),
+('Java2','2009-01-22','111017-0002',2),
+('DBM1','2009-01-28','111017-0005',1),
+('Log1','2009-09-17','111017-0005',1),
+('DBM1','2010-02-15','111017-0004',3),
+('Java2','2010-04-11','131017-0050',4),
+('Java1','2010-05-01','111017-0003',5),
+('Log1','2010-05-01','111017-0002',1),
+('DBM1','2010-09-22','131017-0050',3),
+('LDBD','2010-09-24','111017-0004',5),
+('Java1','2011-05-01','111017-0002',5),
+('Java1','2011-06-01','141017-0002',3),
+('DBM1','2011-06-01','141017-0005',3);
+
+INSERT INTO Teilnehmer VALUES
+('121017-0001','Java1','2008-03-06'),
+('121017-0003','Java1','2008-03-06'),
+('121017-0008','Java1','2008-03-06'),
+('121017-0009','Java1','2008-03-06'),
+('121017-0010','Java1','2008-03-06'),
+('131017-0051','Java1','2008-03-06'),
+('121017-0001','DBM1','2008-04-02'),
+('121017-0002','DBM1','2008-04-02'),
+('121017-0003','DBM1','2008-04-02'),
+('121017-0010','DBM1','2008-04-02'),
+('121017-0002','Java2','2008-04-16'),
+('121017-0005','Java2','2008-04-16'),
+('121017-0006','Java2','2008-04-16'),
+('121017-0007','Java2','2008-04-16'),
+('121017-0004','Log1','2008-04-16'),
+('121017-0005','Log1','2008-04-16'),
+('121017-0002','Java1','2008-05-06'),
+('121017-0006','Java1','2008-05-06'),
+('121017-0001','LDBD','2008-05-06'),
+('121017-0007','LDBD','2008-05-06'),
+('121017-0003','PDBD','2008-05-09'),
+('121017-0006','PDBD','2008-05-09'),
+('121017-0008','PDBD','2008-05-09'),
+('121017-0001','Java1','2008-09-02'),
+('121017-0009','Java1','2008-09-02'),
+('121017-0006','LDBD','2008-09-02'),
+('121017-0008','LDBD','2008-09-02'),
+('131017-0050','LDBD','2008-09-02'),
+('121017-0002','Java2','2009-01-22'),
+('121017-0009','Java2','2009-01-22'),
+('121017-0010','Java2','2009-01-22'),
+('131017-0051','Java2','2009-01-22'),
+('121017-0003','DBM1','2009-01-28'),
+('121017-0005','DBM1','2009-01-28'),
+('131017-0051','DBM1','2009-01-28'),
+('121017-0004','Log1','2009-09-17'),
+('121117-0041','Log1','2009-09-17'),
+('121017-0003','DBM1','2010-02-15'),
+('121017-0006','DBM1','2010-02-15'),
+('121017-0010','DBM1','2010-02-15'),
+('121017-0004','Java2','2010-04-11'),
+('121017-0005','Java2','2010-04-11'),
+('121017-0007','Java2','2010-04-11'),
+('121017-0010','Java2','2010-04-11'),
+('121017-0006','Java1','2010-05-01'),
+('121017-0007','Java1','2010-05-01'),
+('121017-0008','Java1','2010-05-01'),
+('121017-0005','Log1','2010-05-01'),
+('121017-0008','Log1','2010-05-01'),
+('121018-0040','Log1','2010-05-01'),
+('131017-0053','Log1','2010-05-01'),
+('121017-0004','DBM1','2010-09-22'),
+('121018-0040','DBM1','2010-09-22'),
+('121117-0041','DBM1','2010-09-22'),
+('131017-0052','DBM1','2010-09-22'),
+('121017-0008','LDBD','2010-09-24'),
+('121018-0040','LDBD','2010-09-24'),
+('121117-0041','LDBD','2010-09-24');`;
+var KURSEX = [
+  ['Alle Personen', "SELECT * FROM Person;"],
+  ['Filtern und sortieren', "SELECT kuerzel, name, kurstage, preis\nFROM Modul\nWHERE preis >= 6000\nORDER BY preis DESC, name;"],
+  ['JOIN Dozent und Person', "SELECT p.name, p.ort, d.bueroNr\nFROM Dozent d\nJOIN Person p ON p.persNr = d.persNr\nORDER BY d.bueroNr;"],
+  ['Kurse mit Dozent und Raum', "SELECT k.startDatum, m.name AS modul, p.name AS dozent, s.name AS raum\nFROM Kursdurchfuehrung k\nJOIN Modul m ON m.kuerzel = k.modulKuerzel\nJOIN Person p ON p.persNr = k.dozentNr\nJOIN Seminarraum s ON s.id = k.raumID\nORDER BY k.startDatum;"],
+  ['Durchführungen pro Modul', "SELECT m.kuerzel, m.name, COUNT(*) AS durchfuehrungen\nFROM Modul m\nJOIN Kursdurchfuehrung k ON k.modulKuerzel = m.kuerzel\nGROUP BY m.kuerzel, m.name\nORDER BY durchfuehrungen DESC;"],
+  ['Belegung pro Kurs (zwei Spalten im JOIN)', "SELECT k.modulKuerzel, k.startDatum, s.anzahlPlaetze,\n       COUNT(t.studNr) AS belegt\nFROM Kursdurchfuehrung k\nJOIN Seminarraum s ON s.id = k.raumID\nLEFT JOIN Teilnehmer t\n       ON t.modulKuerzel = k.modulKuerzel\n      AND t.startDatum = k.startDatum\nGROUP BY k.modulKuerzel, k.startDatum\nORDER BY k.startDatum;"],
+  ['Orte mit mehreren Personen (HAVING)', "SELECT ort, COUNT(*) AS personen\nFROM Person\nGROUP BY ort\nHAVING COUNT(*) > 1\nORDER BY personen DESC;"],
+  ['Über dem Durchschnittspreis (Unterabfrage)', "SELECT name, preis\nFROM Modul\nWHERE preis > (SELECT AVG(preis) FROM Modul);"]
+];
+/* Beispieldatenbanken: key ist der Speicherplatz für den Text im Editor, tabelle dient als Erkennungszeichen in exReset() */
+var DBS = {
+  auto: { name: 'Fahrzeuge und Halter', sql: DEMO, ex: SQLEX, key: 'sql', hash: '#sql', tabelle: 'fahrzeug' },
+  kurs: { name: 'Kursverwaltung', sql: KURS, ex: KURSEX, key: 'sql-kurs', hash: '#sql-kurs', tabelle: 'teilnehmer' }
+};
+var sq = { SQL: null, db: null, loading: false, open: {}, mode: 'auto' };
 var sqState = $('#sq-state'), sqRunBtn = $('#sq-run'), sqOut = $('#sq-out');
 var sqEd = makeEditor($('#sq-editor'), {
   label: 'SQL Befehle', hl: hlSql, indent: '  ', tab: 2, height: 170,
-  value: store.get('sql') || SQLSTART, onRun: function () { sqlRun(); }, onSave: function (v) { store.set('sql', v); }
+  value: store.get('sql') || SQLEX[0][1], onRun: function () { sqlRun(); }, onSave: function (v) { store.set(DBS[sq.mode].key, v); }
 });
 function sqlStart() {
   if (sq.SQL || sq.loading) return;
@@ -924,7 +1136,7 @@ function newDb(demo, bytes, ready) {
   if (sq.db) sq.db.close();
   sq.db = ready || (bytes ? new sq.SQL.Database(bytes) : new sq.SQL.Database());
   sq.db.run('PRAGMA foreign_keys = ON;');
-  if (demo) sq.db.run(DEMO);
+  if (demo) sq.db.run(DBS[sq.mode].sql);
   $('#sq-ex-label').hidden = !demo;
   sq.open = {};
   schema();
@@ -976,7 +1188,23 @@ function sqlRun() {
   schema();
 }
 sqRunBtn.addEventListener('click', sqlRun);
-$('#sq-demo').addEventListener('click', function () { if (sq.SQL) { newDb(true); sqOut.innerHTML = '<div class="verdict">Beispieldatenbank geladen.</div>'; } });
+/* Wechsel der Beispieldatenbank: Jede hat ihre eigenen Beispiele und merkt sich ihren eigenen Text im Editor. */
+function sqlMode(mode) {
+  if (mode === sq.mode) return;
+  store.set(DBS[sq.mode].key, sqEd.get());
+  sq.mode = mode;
+  sqEd.set(store.get(DBS[mode].key) || DBS[mode].ex[0][1]);
+  exList();
+}
+function loadDemo(mode) {
+  sqlMode(mode);
+  if (!sq.SQL) return;
+  newDb(true);
+  sqOut.innerHTML = '<div class="verdict">Beispieldatenbank «' + esc(DBS[mode].name) + '» geladen.</div>';
+}
+document.querySelectorAll('[data-demo]').forEach(function (b) {
+  b.addEventListener('click', function () { if (sq.SQL) { loadDemo(b.dataset.demo); history.replaceState(null, '', DBS[sq.mode].hash); } });
+});
 $('#sq-empty').addEventListener('click', function () { if (sq.SQL) { newDb(false); exReset(); sqOut.innerHTML = '<div class="verdict">Leere Datenbank erstellt.</div>'; } });
 $('#sq-save').addEventListener('click', function () {
   if (!sq.db) return;
@@ -1046,15 +1274,16 @@ $('#sq-file').addEventListener('change', function (ev) {
   });
 });
 var sqEx = $('#sq-examples');
-sqEx.innerHTML = '<option value="">Beispiel wählen …</option>' + SQLEX.map(function (e, i) { return '<option value="' + i + '">' + esc(e[0]) + '</option>'; }).join('');
-sqEx.addEventListener('change', function () { if (sqEx.value !== '') { sqEd.set(SQLEX[+sqEx.value][1]); sqEx.value = ''; sqEd.ta.focus(); } });
+function exList() { sqEx.innerHTML = '<option value="">Beispiel wählen …</option>' + DBS[sq.mode].ex.map(function (e, i) { return '<option value="' + i + '">' + esc(e[0]) + '</option>'; }).join(''); }
+exList();
+sqEx.addEventListener('change', function () { if (sqEx.value !== '') { sqEd.set(DBS[sq.mode].ex[+sqEx.value][1]); sqEx.value = ''; sqEd.ta.focus(); } });
 /* Die Beispiele gehören zur Beispieldatenbank und sind nur dort sichtbar. Steht beim Wechsel auf eine andere Datenbank noch ein unverändertes Beispiel im Editor, kommt eine passende Abfrage hinein. */
 function exReset() {
   var cur = sqEd.get();
-  if (!SQLEX.some(function (e) { return e[1] === cur; })) return;
+  if (!DBS[sq.mode].ex.some(function (e) { return e[1] === cur; })) return;
   var r = sq.db.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
   var t = r.length ? r[0].values.map(function (v) { return v[0]; }) : [];
-  if (t.some(function (n) { return n.toLowerCase() === 'fahrzeug'; })) return;
+  if (t.some(function (n) { return n.toLowerCase() === DBS[sq.mode].tabelle; })) return;
   sqEd.set(t.length ? 'SELECT * FROM "' + t[0].replace(/"/g, '""') + '" LIMIT 100;' : '');
 }
 
@@ -1287,6 +1516,7 @@ erd.el.addEventListener('click', function (ev) { if (ev.target === erd.el) erd.e
    Bei jeder Änderung oben einen Eintrag ergänzen (neueste zuerst). Der erste Eintrag bestimmt die Version unten auf der Seite.
    Zählung: Die erste Zahl steigt bei einer neuen Gestaltung, die mittlere bei einer neuen Funktion, sonst zählt die letzte Zahl hoch. */
 var CHANGELOG = [
+  { version: '2.3.0', date: '07.12.2026', text: 'Neue zweite Beispieldatenbank «Kursverwaltung» mit eigenen Beispielen, direkt erreichbar über #sql-kurs. Jede Beispieldatenbank merkt sich ihren eigenen Text im Editor. Links können neu Python Code mitbringen: Er kommt nur in den Editor und läuft erst, wenn du auf «Ausführen» klickst. Dein vorheriger Code bleibt gesichert und lässt sich zurückholen.' },
   { version: '2.2.1', date: '02.12.2026', text: 'Die Fusszeile nennt neu, dass die Seite im Winkel mit Ökostrom und eigener Solaranlage betrieben wird.' },
   { version: '2.2.0', date: '02.12.2026', text: 'Im Änderungsprotokoll zeigt die Seite oben rechts, ob sie aktuell ist. Der Pfeil daneben lädt sie frisch vom Server und leert den Cache. Dein Code im Editor bleibt erhalten, eine geöffnete Datenbank musst du danach neu öffnen.' },
   { version: '2.1.0', date: '01.12.2026', text: 'Das ERD lässt sich auf andere Notationen umstellen: Krähenfuss, UML, 1/c/m/mc, Min Max und Chen. Bei Min Max und Chen werden reine Zwischentabellen zu n:m Beziehungen, die Attribute lassen sich zuschalten. Eindeutige Fremdschlüssel erscheinen neu als Beziehung mit höchstens einem Eintrag.' },
@@ -1351,8 +1581,15 @@ var CHANGELOG = [
   if (location.hash === '#aenderungen') open();
 })();
 
-showTab(location.hash === '#sql' ? 'sql' : 'python');
-window.addEventListener('hashchange', function () { showTab(location.hash === '#sql' ? 'sql' : 'python'); });
+/* Adressen: #python, #python=<Code mit encodeURIComponent>, #sql, #sql-kurs */
+function route() {
+  var h = location.hash;
+  if (h.indexOf('#python=') === 0) { pyFromLink(h.slice(8)); history.replaceState(null, '', '#python'); }
+  if (h === '#sql-kurs' && sq.mode !== 'kurs') loadDemo('kurs');
+  showTab(h === '#sql' || h === '#sql-kurs' ? 'sql' : 'python');
+}
+route();
+window.addEventListener('hashchange', route);
 })();
 </script>
 </body>
